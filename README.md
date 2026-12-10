@@ -43,7 +43,7 @@ CIC-IDS2017의 `MachineLearningCSV.zip` 중 아래 두 파일을 사용합니다
 ## 실행 방법
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirement.txt
 jupyter notebook
 ```
 
