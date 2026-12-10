@@ -1,4 +1,4 @@
-# 데이터와 패킷 캡처
+# 데이터와 패킷 파일 제외
 data/
 *.csv
 *.pcap
@@ -9,13 +9,15 @@ data/
 *.joblib
 *.pkl
 
-# 비밀키, 환경 설정
+# 환경 변수 및 로컬 설정(IP 등 민감 정보 포함 가능 파일) 제외
 .env
 *.key
 *.pem
+*.local
 .streamlit/secrets.toml
 
-# 자동 생성 파일
+# 파이썬 및 주피터 캐시 제외
 .venv/
 __pycache__/
 .ipynb_checkpoints/
+venv/
