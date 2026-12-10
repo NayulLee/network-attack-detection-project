@@ -1,0 +1,21 @@
+# 데이터와 패킷 캡처
+data/
+*.csv
+*.pcap
+*.pcapng
+*.zip
+
+# 학습한 모델
+*.joblib
+*.pkl
+
+# 비밀키, 환경 설정
+.env
+*.key
+*.pem
+.streamlit/secrets.toml
+
+# 자동 생성 파일
+.venv/
+__pycache__/
+.ipynb_checkpoints/
