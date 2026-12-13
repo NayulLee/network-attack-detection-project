@@ -69,7 +69,9 @@ CIC-IDS2017의 `MachineLearningCSV.zip` 중 아래 두 파일을 사용합니다
 │   ├── 01_eda_preprocessing.ipynb
 │   ├── 02_random_forest.ipynb
 │   └── 03_isolation_forest.ipynb
-├── results/figures/              # 시각화 그래프 이미지
+├── docs/
+│   ├── images/                  # 개인 학습용 image
+│   └── concepts.md              # 개인 학습용 ipnby파일     
 ├── src/
 │   └── app.py                    # Streamlit 기반 NIDS 탐지 대시보드
 ├── .gitignore
