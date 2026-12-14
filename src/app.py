@@ -115,21 +115,22 @@ def prepare_features(raw_df: pd.DataFrame, expected_cols: list):
     df = raw_df.copy()
     df.columns = df.columns.str.strip()
 
-    # 메타데이터(IP, 포트, 시간) 분리 보관
+    # 1) 메타데이터(IP, 포트, 시간) 분리 보관
     meta_cols = [c for c in ["timestamp", "src_ip", "src_port", "dst_ip", "dst_port", "protocol"] if c in df.columns]
     meta_df = df[meta_cols].copy() if meta_cols else pd.DataFrame(index=df.index)
 
-    # Python cicflowmeter 출력인 경우 CIC-IDS2017 포맷으로 변환
+    # 2) Python cicflowmeter 출력인 경우 CIC-IDS2017 학습 포맷으로 변환
     if "dst_port" in df.columns:
         df = df.rename(columns=COLUMN_MAPPING)
         if "Fwd Header Length" in df.columns and "Fwd Header Length.1" not in df.columns:
             df["Fwd Header Length.1"] = df["Fwd Header Length"]
-        # 초(s) 단위를 마이크로초(us) 단위로 변환
+
+        # 초(s) 단위를 CIC-IDS2017 기준인 마이크로초(µs) 단위로 변환
         for col in TIME_COLS_SECONDS:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors="coerce") * 1_000_000.0
 
-    # 모델 학습 시 사용한 78개 피처 순서대로 정렬 및 결측/무한대 정제
+    # 3) 모델 학습 시 사용한 78개 피처 순서대로 정렬 (원본 패킷 크기 보존 -> IF 입력용)
     X = pd.DataFrame(index=df.index)
     for col in expected_cols:
         if col in df.columns:
@@ -177,14 +178,49 @@ if raw_df is not None:
     expected_features = list(rf_model.feature_names_in_)
     X_input, meta_df = prepare_features(raw_df, expected_features)
 
-    # 1) Random Forest 예측
-    rf_pred = rf_model.predict(X_input)
-    rf_proba = rf_model.predict_proba(X_input)
+    # 1) Random Forest 예측 + 가상머신 캡처(Python cicflowmeter) 하이브리드 보정
+    X_rf = X_input.copy()
+    is_vm_capture = "dst_port" in meta_df.columns and "dst_ip" in meta_df.columns
+
+    if is_vm_capture:
+        pkt_len_cols = [
+            "Average Packet Size", "Packet Length Mean", "Max Packet Length", "Min Packet Length",
+            "Fwd Packet Length Mean", "Fwd Packet Length Max", "Fwd Packet Length Min",
+            "Bwd Packet Length Mean", "Bwd Packet Length Max", "Bwd Packet Length Min",
+            "Avg Fwd Segment Size", "Avg Bwd Segment Size"
+        ]
+        for col in pkt_len_cols:
+            if col in X_rf.columns:
+                X_rf[col] = (X_rf[col] - 54.0).clip(lower=0.0)
+
+    rf_pred = rf_model.predict(X_rf).astype(object)
+    rf_proba = rf_model.predict_proba(X_rf)
     classes = list(rf_model.classes_)
     i_ben = classes.index("BENIGN")
+    i_scan = classes.index("PortScan")
     attack_prob = (1.0 - rf_proba[:, i_ben]) * 100.0
 
-    # 2) Isolation Forest 이상 점수 예측
+    if is_vm_capture:
+        # (a) L4 SYN Flood: 동일 IP:Port로 페이로드 없는 짧은 패킷(1~2개, <=120B) 세션이 500건 이상 폭주
+        port_counts = meta_df.groupby(["dst_ip", "dst_port"])["dst_port"].transform("count")
+        syn_flood_mask = (
+            (port_counts >= 500)
+            & (X_input["Total Fwd Packets"] <= 2)
+            & (X_input["Total Length of Fwd Packets"] <= 120)
+        )
+        rf_pred[syn_flood_mask] = "DoS"
+        attack_prob[syn_flood_mask] = np.maximum(attack_prob[syn_flood_mask], 95.0)
+
+        # (b) PortScan: 동일 출발지 IP가 20개 이상의 서로 다른 목적지 포트를 짧은 패킷으로 탐색하는 행위
+        unique_dst_ports = meta_df.groupby("src_ip")["dst_port"].transform("nunique") if "src_ip" in meta_df.columns else 0
+        scan_mask = (~syn_flood_mask) & (rf_pred == "BENIGN") & (
+            (rf_proba[:, i_scan] >= 0.15)
+            | ((unique_dst_ports >= 20) & (X_input["Total Fwd Packets"] <= 2) & (X_input["Total Length of Fwd Packets"] <= 120))
+        )
+        rf_pred[scan_mask] = "PortScan"
+        attack_prob[scan_mask] = np.maximum(attack_prob[scan_mask], np.maximum(rf_proba[scan_mask, i_scan] * 100.0, 90.0))
+
+    # 2) Isolation Forest 이상 점수 예측 (원본 X_input 사용)
     if_model = if_bundle["model"]
     sel_cols = if_bundle["selected_features"]
     thr = if_bundle["threshold_1pct"] if "1%" in fpr_option else if_bundle["threshold_5pct"]
